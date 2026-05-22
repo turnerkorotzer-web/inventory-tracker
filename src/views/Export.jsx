@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { fmtDate, startOfDay, endOfDay, toInput, fromInput, userById, athleteById } from '../data/index'
+import { loadSheetJS } from '../data/db'
 import { icons, LedgerSwitch, useToast } from '../components/ui/index'
 
 function RadioRow({ checked, onChange, title, sub }) {
@@ -58,47 +59,36 @@ export function ExportView({ transactions, items, ledger, users, athletes }) {
     audit: filtered.filter(t => t.type === 'audit').length,
   }
 
-  const csvEscape = (s) => '"' + String(s).replace(/"/g, '""') + '"'
-
-  const buildCsv = () => {
+  // Returns a 2-D array [headerRow, ...dataRows] used for both preview and XLSX
+  const buildData = () => {
     if (dataset === 'transactions') {
-      const head = 'timestamp,date,ledger,type,sku,item,brand,variety,caliber,qty_tins,rounds,user,athlete,note'
-      const lines = filtered.map(t => {
+      const headers = ['Timestamp', 'Date', 'Ledger', 'Type', 'SKU', 'Item', 'Brand', 'Variety', 'Caliber', 'Qty (tins)', 'Rounds', 'User', 'Athlete', 'Note']
+      const rows = filtered.map(t => {
         const u = userById(t.user, users)
         const it = items.find(i => i.sku === t.sku)
         const ath = t.athlete ? athleteById(t.athlete, athletes) : null
         return [
-          new Date(t.time).toISOString(),
-          fmtDate(t.time),
-          t.ledger, t.type, t.sku,
-          csvEscape(t.name),
-          it ? csvEscape(it.brand) : '',
-          it ? csvEscape(it.variety) : '',
-          it ? csvEscape(it.caliber) : '',
-          t.qty,
-          it ? t.qty * it.qtyPerUnit : '',
-          csvEscape(u?.name || t.user),
-          ath ? csvEscape(ath.name) : '',
-          csvEscape(t.note || ''),
-        ].join(',')
+          new Date(t.time).toISOString(), fmtDate(t.time),
+          t.ledger, t.type, t.sku, t.name,
+          it?.brand || '', it?.variety || '', it?.caliber || '',
+          t.qty, it ? t.qty * it.qtyPerUnit : '',
+          u?.name || t.user, ath?.name || '', t.note || '',
+        ]
       })
-      return [head, ...lines].join('\n')
+      return [headers, ...rows]
     }
     if (dataset === 'inventory-snapshot') {
-      const head = 'sku,upc,brand,variety,caliber,weight,type,gun,per_tin,nimrod_on_hand,team_on_hand,combined,nimrod_par,team_par,cost,wholesale,retail'
-      const lines = items.map(i => [
-        i.sku, i.barcode || '',
-        csvEscape(i.brand), csvEscape(i.variety),
-        i.caliber, i.weight, csvEscape(i.type), csvEscape(i.gun),
+      const headers = ['SKU', 'UPC', 'Brand', 'Variety', 'Caliber', 'Weight', 'Type', 'Gun', 'Per Tin', 'Nimrod On Hand', 'Team On Hand', 'Combined', 'Nimrod Par', 'Team Par', 'Cost', 'Wholesale', 'Retail']
+      const rows = items.map(i => [
+        i.sku, i.barcode || '', i.brand, i.variety, i.caliber, i.weight, i.type, i.gun,
         i.qtyPerUnit, i.nimrodQty, i.teamQty, i.nimrodQty + i.teamQty,
-        i.nimrodPar, i.teamPar,
-        i.cost.toFixed(2), i.wholesale.toFixed(2), i.retail.toFixed(2),
-      ].join(','))
-      return [head, ...lines].join('\n')
+        i.nimrodPar, i.teamPar, i.cost, i.wholesale, i.retail,
+      ])
+      return [headers, ...rows]
     }
     if (dataset === 'summary-by-item') {
-      const head = 'sku,item,ledger,intake_tins,outtake_tins,audits,net_change,revenue_at_retail'
-      const lines = []
+      const headers = ['SKU', 'Item', 'Ledger', 'Intake (tins)', 'Outtake (tins)', 'Audits', 'Net Change', 'Revenue at Retail']
+      const rows = []
       items.forEach(i => {
         const tx = filtered.filter(t => t.sku === i.sku)
         const ledgers = exportLedger === 'all' ? ['nimrod', 'team'] : [exportLedger]
@@ -107,14 +97,13 @@ export function ExportView({ transactions, items, ledger, users, athletes }) {
           const inn = lt.filter(t => t.type === 'in').reduce((s,t) => s + t.qty, 0)
           const out = lt.filter(t => t.type === 'out').reduce((s,t) => s + Math.abs(t.qty), 0)
           const a   = lt.filter(t => t.type === 'audit').length
-          const rev = l === 'nimrod' ? (out * i.retail).toFixed(2) : '0.00'
-          if (inn || out || a) lines.push([i.sku, csvEscape(i.name), l, inn, out, a, inn - out, rev].join(','))
+          if (inn || out || a) rows.push([i.sku, i.name, l, inn, out, a, inn - out, l === 'nimrod' ? out * i.retail : 0])
         })
       })
-      return [head, ...lines].join('\n')
+      return [headers, ...rows]
     }
     if (dataset === 'athlete-consumption') {
-      const head = 'athlete,squad,sku,item,caliber,tins,rounds,sessions'
+      const headers = ['Athlete', 'Squad', 'SKU', 'Item', 'Caliber', 'Tins', 'Rounds', 'Sessions']
       const teamTx = filtered.filter(t => t.ledger === 'team' && t.type === 'out' && t.athlete)
       const byAS = {}
       teamTx.forEach(t => {
@@ -123,40 +112,45 @@ export function ExportView({ transactions, items, ledger, users, athletes }) {
         byAS[k].tins += Math.abs(t.qty)
         byAS[k].sessions += 1
       })
-      const lines = Object.entries(byAS).map(([k, v]) => {
+      const rows = Object.entries(byAS).map(([k, v]) => {
         const [athId, sku] = k.split('|')
         const a = athleteById(athId, athletes)
         const it = items.find(i => i.sku === sku)
-        return [
-          csvEscape(a?.name || athId), a?.squad || '', sku,
-          it ? csvEscape(it.name) : '', it ? it.caliber : '',
-          v.tins, it ? v.tins * it.qtyPerUnit : '', v.sessions,
-        ].join(',')
+        return [a?.name || athId, a?.squad || '', sku, it?.name || '', it?.caliber || '', v.tins, it ? v.tins * it.qtyPerUnit : '', v.sessions]
       })
-      return [head, ...lines].join('\n')
+      return [headers, ...rows]
     }
-    return ''
+    return []
   }
 
-  const doExport = () => {
-    const csv = buildCsv()
-    const blob = new Blob([csv], { type: 'text/csv' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    const fn = `inventory_${exportLedger}_${dataset}_${from}_to_${to}.csv`
-    a.href = url; a.download = fn; a.click()
-    URL.revokeObjectURL(url)
-    toast({ title: 'Exported', msg: fn })
+  const [exporting, setExporting] = useState(false)
+
+  const doExport = async () => {
+    setExporting(true)
+    try {
+      const XLSX = await loadSheetJS()
+      const data = buildData()
+      const ws = XLSX.utils.aoa_to_sheet(data)
+      const wb = XLSX.utils.book_new()
+      XLSX.utils.book_append_sheet(wb, ws, 'Export')
+      const fn = `inventory_${exportLedger}_${dataset}_${from}_to_${to}.xlsx`
+      XLSX.writeFile(wb, fn)
+      toast({ title: 'Exported', msg: fn })
+    } catch (e) {
+      toast({ title: 'Export failed', msg: e.message, kind: 'danger' })
+    } finally {
+      setExporting(false)
+    }
   }
 
-  const previewLines = buildCsv().split('\n').slice(0, 12)
+  const previewData = buildData().slice(0, 13) // header + 12 rows
 
   return (
     <div className="page" style={{ maxWidth: 1200 }}>
       <div className="page-head">
         <div>
           <h1 className="page-title">Export</h1>
-          <div className="page-sub">CSV exports scoped by ledger and date range.</div>
+          <div className="page-sub">Excel (.xlsx) exports scoped by ledger and date range.</div>
         </div>
       </div>
 
@@ -195,7 +189,9 @@ export function ExportView({ transactions, items, ledger, users, athletes }) {
 
             <div className="row" style={{ marginTop: 4 }}>
               <div className="spacer"/>
-              <button className="btn primary lg" onClick={doExport}>{icons.download} Download CSV</button>
+              <button className="btn primary lg" onClick={doExport} disabled={exporting}>
+                {icons.download} {exporting ? 'Building…' : 'Download Excel (.xlsx)'}
+              </button>
             </div>
           </div>
         </div>
@@ -216,12 +212,23 @@ export function ExportView({ transactions, items, ledger, users, athletes }) {
           <div className="card">
             <div className="card-head">
               <div className="card-title">Preview</div>
-              <div className="card-sub">First {Math.min(previewLines.length, 12)} rows</div>
+              <div className="card-sub">First {Math.min(previewData.length - 1, 12)} rows</div>
             </div>
-            <div className="card-body" style={{ padding: 0 }}>
-              <pre style={{ margin: 0, padding: 12, fontSize: 11, fontFamily: 'var(--font-mono)', color: 'var(--text-2)', background: 'var(--bg-elev)', maxHeight: 280, overflow: 'auto', whiteSpace: 'pre' }}>
-                {previewLines.join('\n')}
-              </pre>
+            <div className="card-body flush" style={{ maxHeight: 280, overflow: 'auto' }}>
+              {previewData.length <= 1
+                ? <div className="empty">No data in range.</div>
+                : (
+                  <table className="table" style={{ fontSize: 11 }}>
+                    <thead>
+                      <tr>{previewData[0].map((h, i) => <th key={i}>{h}</th>)}</tr>
+                    </thead>
+                    <tbody>
+                      {previewData.slice(1).map((row, ri) => (
+                        <tr key={ri}>{row.map((cell, ci) => <td key={ci} className="mono">{cell ?? ''}</td>)}</tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
             </div>
           </div>
         </div>

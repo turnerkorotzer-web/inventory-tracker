@@ -113,10 +113,9 @@ export function ItemDetail({ item, transactions, ledger, navigate, dispatch, use
                 const u = userById(t.user, users)
                 const ath = t.athlete && athleteById(t.athlete, athletes)
                 return (
-                  <div key={t.id} className="log-row" style={{ gridTemplateColumns: "110px 80px 80px 1fr 80px 110px" }}>
+                  <div key={t.id} className="log-row" style={{ gridTemplateColumns: "110px 80px 1fr 80px 110px" }}>
                     <span className="log-time">{fmtDateTime(t.time)}</span>
                     <LedgerPill ledger={t.ledger}/>
-                    <span className={"badge " + (t.type === "in" ? "ok" : t.type === "out" ? "err" : "info")}>{t.type}</span>
                     <span className="dim" style={{ fontSize: 12 }}>{ath ? "→ " + ath.short : t.note}</span>
                     <span className={"log-qty " + (t.qty > 0 ? "pos" : t.qty < 0 ? "neg" : "")}>{t.qty === 0 ? "—" : (t.qty > 0 ? "+" : "") + t.qty}</span>
                     <span className="log-user"><Avatar user={u} size={16}/>{u.name.split(" ")[0]}</span>

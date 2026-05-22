@@ -1,6 +1,115 @@
-import { useState, useMemo, useEffect } from 'react'
+import { useState, useMemo, useEffect, useRef, useCallback } from 'react'
 import { getQty, getPar, stockLevel } from '../data/index'
-import { icons, LedgerPill, StockBadge } from '../components/ui/index'
+import { icons, LedgerPill, StockBadge, CameraScanner } from '../components/ui/index'
+import { useScanner } from '../hooks/useScanner'
+
+function InventoryScanBar({ items, navigate }) {
+  const [code, setCode] = useState('')
+  const [result, setResult] = useState(null) // null | { item } | { missing: code }
+  const [showCamera, setShowCamera] = useState(false)
+  const inputRef = useRef(null)
+
+  const lookup = useCallback((raw) => {
+    const c = raw.trim()
+    if (!c) return
+    setCode(c)
+    const item =
+      items.find(i => i.sku === c) ||
+      items.find(i => i.barcode && i.barcode === c)
+    setResult(item ? { item } : { missing: c })
+    inputRef.current?.focus()
+  }, [items])
+
+  // USB scanner fires while focus is outside any input — captured globally
+  useScanner(lookup)
+
+  // USB scanner fires while this input is focused — captured by onKeyDown
+  const handleKey = (e) => { if (e.key === 'Enter') lookup(code) }
+
+  const clear = () => { setCode(''); setResult(null); inputRef.current?.focus() }
+
+  return (
+    <div className="card" style={{ marginBottom: 16 }}>
+      <div className="card-head">
+        <div>
+          <div className="card-title">Scan to look up</div>
+          <div className="card-sub">USB scanner · type SKU · or use camera</div>
+        </div>
+        <span className="scan-indicator"><span className="scan-dot"/>Ready</span>
+      </div>
+      <div className="card-body" style={{ paddingBottom: result ? 0 : undefined }}>
+        <div className="row" style={{ gap: 8 }}>
+          <div style={{ position: 'relative', flex: 1 }}>
+            <div style={{ position: 'absolute', left: 14, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-3)' }}>
+              {icons.barcode}
+            </div>
+            <input
+              ref={inputRef}
+              className="input xl"
+              style={{ paddingLeft: 40 }}
+              placeholder="Scan barcode or type SKU / UPC…"
+              value={code}
+              onChange={e => { setCode(e.target.value); setResult(null) }}
+              onKeyDown={handleKey}
+              spellCheck={false}
+              autoComplete="off"
+            />
+          </div>
+          {/* Camera button — to add phone camera support later, replace CameraScanner
+              with your new camera component. The onScan callback stays the same. */}
+          <button className="btn lg" onClick={() => setShowCamera(true)} title="Use camera">{icons.cam} Camera</button>
+          <button className="btn primary lg" onClick={() => lookup(code)} disabled={!code.trim()}>Look up</button>
+          {result && <button className="btn ghost lg" onClick={clear} title="Clear">{icons.x}</button>}
+        </div>
+
+        {result?.item && (
+          <div style={{ marginTop: 12, padding: 12, background: 'var(--accent-soft)', borderRadius: 6, display: 'flex', alignItems: 'center', gap: 12 }}>
+            <div style={{ width: 32, height: 32, borderRadius: 16, background: 'var(--accent)', color: '#000', display: 'grid', placeItems: 'center', flexShrink: 0 }}>
+              {icons.check}
+            </div>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontWeight: 600 }}>{result.item.name}</div>
+              <div className="dim" style={{ fontSize: 12 }}>
+                {result.item.caliber} · Nimrod: <strong style={{ color: 'var(--text)' }}>{result.item.nimrodQty}</strong> · Team: <strong style={{ color: 'var(--text)' }}>{result.item.teamQty}</strong>
+              </div>
+            </div>
+            <button className="btn primary" onClick={() => navigate('detail', { sku: result.item.sku })}>
+              View details →
+            </button>
+            <button className="btn" onClick={() => navigate('outtake', { sku: result.item.sku })}>
+              {icons.out} Distribute
+            </button>
+          </div>
+        )}
+
+        {result?.missing && (
+          <div style={{ marginTop: 12, padding: 12, background: 'var(--surface-hi)', borderRadius: 6, border: '1px solid var(--border)', display: 'flex', alignItems: 'center', gap: 12 }}>
+            <div style={{ width: 32, height: 32, borderRadius: 16, background: 'var(--surface)', border: '1px solid var(--border)', display: 'grid', placeItems: 'center', flexShrink: 0, color: 'var(--text-3)' }}>
+              {icons.search}
+            </div>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontWeight: 600 }}>Not in catalog</div>
+              <div className="dim mono" style={{ fontSize: 12 }}>{result.missing}</div>
+            </div>
+            <button
+              className="btn primary"
+              onClick={() => navigate('add', { sku: result.missing })}
+            >
+              {icons.plus} Add as new item
+            </button>
+          </div>
+        )}
+      </div>
+
+      {showCamera && (
+        <CameraScanner
+          onScan={(c) => { setShowCamera(false); lookup(c) }}
+          onClose={() => setShowCamera(false)}
+        />
+      )}
+    </div>
+  )
+}
 
 export function Inventory({ items, ledger, navigate, params }) {
   const [query, setQuery] = useState("")
@@ -70,6 +179,8 @@ export function Inventory({ items, ledger, navigate, params }) {
         </div>
       </div>
 
+      <InventoryScanBar items={items} navigate={navigate}/>
+
       <div className="card">
         <div className="card-head" style={{ gap: 8, flexWrap: "wrap" }}>
           <div className="row" style={{ flex: 1, gap: 8, flexWrap: "wrap" }}>
@@ -89,7 +200,6 @@ export function Inventory({ items, ledger, navigate, params }) {
               <option>Out</option>
             </select>
           </div>
-          <span className="scan-indicator"><span className="scan-dot"/>Scanner ready</span>
         </div>
         <div className="card-body flush">
           <table className="table">

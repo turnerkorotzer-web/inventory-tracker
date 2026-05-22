@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback, createContext, useContext } from 'react'
 import { icons } from './icons'
 import { LEDGER_LABELS, stockLevel } from '../../data/index'
+import { useScanner } from '../../hooks/useScanner'
 
 export { icons }
 
@@ -217,26 +218,11 @@ export function ScannerInput({ onScan, placeholder = "Scan UPC or enter SKU…",
   const [val, setVal] = useState("")
   const [showCam, setShowCam] = useState(false)
   const ref = useRef(null)
-  const lastKeyTime = useRef(0)
-  const buffer = useRef("")
 
   useEffect(() => { if (autoFocus && ref.current) ref.current.focus() }, [autoFocus])
 
-  useEffect(() => {
-    const onKey = (e) => {
-      if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return
-      const now = Date.now()
-      if (now - lastKeyTime.current > 80) buffer.current = ""
-      lastKeyTime.current = now
-      if (e.key === "Enter") {
-        if (buffer.current.length >= 6) { onScan && onScan(buffer.current); buffer.current = "" }
-      } else if (/^[0-9A-Za-z._-]$/.test(e.key)) {
-        buffer.current += e.key
-      }
-    }
-    window.addEventListener("keydown", onKey)
-    return () => window.removeEventListener("keydown", onKey)
-  }, [onScan])
+  // USB scanner fires from outside any input element
+  useScanner(onScan)
 
   const submit = () => {
     const v = val.trim()
